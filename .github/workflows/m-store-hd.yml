@@ -1,0 +1,79 @@
+name: M_STORE HD release and upstream discovery
+on:
+  push:
+    branches: [main]
+    paths: ['branding/m-store/**', '.github/workflows/m-store-hd.yml']
+  workflow_dispatch:
+  schedule:
+    - cron: '17 */12 * * *'
+permissions:
+  contents: write
+concurrency:
+  group: m-store-hd
+  cancel-in-progress: false
+jobs:
+  qualify-and-publish:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    env:
+      GH_TOKEN: ${{ github.token }}
+      GH_REPO: nunovelasco-creator/MGU-Manager
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22.12.0'
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - name: Fetch exact published upstream package and current catalog
+        run: |
+          set -euo pipefail
+          mkdir upstream-release
+          gh release download catalog --repo robertnisipeanu/mgu-store --pattern catalog.json --dir upstream-release
+          gh release download 'robertn_store@0.9.61' --repo robertnisipeanu/mgu-store --pattern 'robertn_store@0.9.61.tgz' --dir upstream-release
+          python - <<'PY'
+          import hashlib,json,subprocess
+          from pathlib import Path
+          a=json.loads(subprocess.check_output(['gh','api','repos/robertnisipeanu/mgu-store/releases/tags/catalog']))
+          b=next(x for x in a['assets'] if x['name']=='catalog.json')
+          assert b['digest']=='sha256:'+hashlib.sha256(Path('upstream-release/catalog.json').read_bytes()).hexdigest()
+          PY
+      - name: Build exact icon-only source upgrade and preserve entire upstream catalog
+        run: |
+          python branding/m-store/release.py upstream-release/catalog.json 'upstream-release/robertn_store@0.9.61.tgz' hd-release
+          node -e 'const fs=require("fs"), l=require("./tools/oap_link"); const m=l.readManifest("hd-release/source-check"); if(m.id!=="robertn_store"||m.version!=="0.9.62") throw Error("manifest mismatch"); const c=require("./native/mgu-updater/js/catalog").parse(fs.readFileSync("hd-release/catalog.json","utf8")); if(c.components.filter(e=>e.id==="robertn_store").length!==1) throw Error("catalog identity mismatch"); console.log("Validated source manifest and catalog",c.components.length);'
+      - name: Test original UI and both HMI implementations
+        working-directory: apps/robertn_store
+        run: |
+          unset MGU_SDK_DONOR
+          node -e 'require("child_process").execSync(require("./release.json").build,{stdio:"inherit"});'
+      - uses: actions/upload-artifact@v4
+        with:
+          name: hd-migration-qualification
+          path: |
+            hd-release/*.tgz
+            hd-release/*.png
+            hd-release/*.json
+          if-no-files-found: error
+      - name: Publish immutable Store package then complete built-in catalog
+        run: |
+          set -euo pipefail
+          tag='robertn_store@0.9.62'
+          if ! gh release view "$tag" >/dev/null 2>&1; then
+            gh release create "$tag" 'hd-release/robertn_store@0.9.62.tgz' --target "$GITHUB_SHA" --title 'MGU Store 0.9.62 — M_STORE HD launcher' --notes 'Icon-only adaptation of the official 0.9.61 source package; four version manifests updated. Original services and code preserved. Requires the controlled built-in source migration, not adding this fork as a separate source. Physical MGU migration remains untested.' --latest=false
+          fi
+          mkdir served
+          gh release download "$tag" --pattern 'robertn_store@0.9.62.tgz' --dir served
+          cmp 'hd-release/robertn_store@0.9.62.tgz' 'served/robertn_store@0.9.62.tgz'
+          if ! gh release view catalog >/dev/null 2>&1; then
+            gh release create catalog hd-release/robertn_store.png hd-release/catalog.json --target "$GITHUB_SHA" --title 'MGU Manager built-in catalog' --notes 'Full upstream catalog, unchanged official tools and apps, custom HD Store only.' --latest=false
+          else
+            gh release upload catalog hd-release/robertn_store.png --clobber
+            gh release upload catalog hd-release/catalog.json --clobber
+          fi
+          gh release download catalog --pattern catalog.json --pattern robertn_store.png --dir served
+          cmp hd-release/catalog.json served/catalog.json
+          cmp hd-release/robertn_store.png served/robertn_store.png

@@ -1,0 +1,96 @@
+#!/usr/bin/env python3
+"""Package the exact official Store release with its approved launcher only."""
+import copy, gzip, hashlib, io, json, pathlib, re, struct, sys, tarfile
+from urllib.parse import quote, urlsplit
+
+ROOT=pathlib.Path(__file__).resolve().parents[2]
+OLD='0.9.61'
+NEW='0.9.62'
+ID='robertn_store'
+UPSTREAM='robertnisipeanu/mgu-store'
+FORK='nunovelasco-creator/MGU-Manager'
+OLD_SHA='374e05119fb7552f767e9fe96e80163ac5dacfb81a2674ae7a79e348c32526a6'
+ICON_SHA='90580cada999297596b369baecf0478c6c403d97049fe5e80b05dadc234f3024'
+ICON='package/rhmiData/variantGroups/Common/images/store_icon.png'
+BASE='https://github.com/'+UPSTREAM+'/releases/download/'
+DEST='https://github.com/'+FORK+'/releases/download/'
+def digest(data): return hashlib.sha256(data).hexdigest()
+def members(data):
+    result={}
+    with tarfile.open(fileobj=io.BytesIO(data),mode='r:gz') as archive:
+        for m in archive:
+            p=pathlib.PurePosixPath(m.name)
+            assert m.isfile() and not p.is_absolute() and '..' not in p.parts and m.name not in result,m.name
+            result[m.name]=(copy.copy(m),archive.extractfile(m).read())
+    return result
+def patch_version(data,name):
+    before=json.loads(data)
+    obj=before['application'] if name=='package/rhmiData/application.json' else before
+    assert obj.get('version')==OLD and obj.get('name',obj.get('id'))==ID,name
+    pattern=rb'("version"\s*:\s*")'+re.escape(OLD.encode())+rb'(")'
+    after,n=re.subn(pattern,lambda m:m.group(1)+NEW.encode()+m.group(2),data,count=1)
+    assert n==1,name
+    obj['version']=NEW
+    assert json.loads(after)==before,name
+    return after
+def normalize(entry):
+    e=copy.deepcopy(entry)
+    if e.get('icon') and not e['icon'].startswith('https://'):
+        assert re.fullmatch(r'[A-Za-z0-9._-]+',e['icon'])
+        e['icon']=BASE+'catalog/'+quote(e['icon'],safe='')
+    if 'artifact' in e:
+        u=e['artifact']['url']
+        assert u.startswith(BASE),u
+    return e
+def main():
+    upstream,oldpath,out=map(pathlib.Path,sys.argv[1:])
+    out.mkdir(exist_ok=True)
+    catalog=json.loads(upstream.read_text())
+    assert catalog['schema'] in (1,2)
+    entries=catalog['components']
+    assert len({c['id'] for c in entries})==len(entries)
+    official=next(c for c in entries if c['id']==ID)
+    assert official['version']==OLD and official.get('highest',OLD)==OLD, 'Official version advanced; qualify a fresh fork release first.'
+    assert official['artifact']['sha256']==OLD_SHA and official['build']=='unit'
+    assert official['requires']=={'mgu-deploy':'0.8.38','mgu-updater':'0.8.88','mgu-render':'0.3.1'}
+    oldbytes=oldpath.read_bytes()
+    assert len(oldbytes)==official['artifact']['size'] and digest(oldbytes)==OLD_SHA
+    icon=(ROOT/'apps/robertn_store'/ICON).read_bytes()
+    assert digest(icon)==ICON_SHA and len(icon)<=128*1024
+    assert icon[:8]==b'\x89PNG\r\n\x1a\n' and struct.unpack('>II',icon[16:24])==(352,352) and icon[25]==6
+    before=members(oldbytes)
+    allowed={'mgu-app.json','package/package.json','package/npm-shrinkwrap.json','package/rhmiData/application.json',ICON}
+    assert allowed<=set(before)
+    assert not any('/node_modules/oap-sdk/' in x for x in before)
+    expected=copy.deepcopy(before)
+    for name in allowed:
+        m,data=expected[name]
+        expected[name]=(m,icon if name==ICON else patch_version(data,name))
+    artifact=out/(ID+'@'+NEW+'.tgz')
+    with artifact.open('wb') as f:
+        with gzip.GzipFile(filename='',fileobj=f,mode='wb',mtime=0) as g:
+            with tarfile.open(fileobj=g,mode='w',format=tarfile.PAX_FORMAT) as t:
+                for name,(m,data) in expected.items():
+                    m.size=len(data)
+                    t.addfile(m,io.BytesIO(data))
+    newbytes=artifact.read_bytes()
+    after=members(newbytes)
+    assert set(before)==set(after)
+    assert {k for k in after if after[k][1]!=before[k][1]}==allowed
+    for name,(m,data) in after.items():
+        assert data==expected[name][1] and m.mode==before[name][0].mode
+    # The original source modules, assets, permissions, UUIDs and UI are unchanged.
+    stage=out/'source-check'
+    for name,(_,data) in after.items():
+        p=stage/name;p.parent.mkdir(parents=True,exist_ok=True);p.write_bytes(data)
+    result=copy.deepcopy(catalog)
+    result['components']=[normalize(c) for c in entries]
+    if 'offers' in result: result['offers']=[normalize(c) for c in catalog['offers']]
+    custom=next(c for c in result['components'] if c['id']==ID)
+    custom.update(version=NEW,highest=NEW,artifact={'name':artifact.name,'size':len(newbytes),'sha256':digest(newbytes),'url':DEST+quote(ID+'@'+NEW,safe='')+'/'+quote(artifact.name,safe='')},icon=DEST+'catalog/robertn_store.png',iconSha256=ICON_SHA)
+    assert [c for c in result['components'] if c['id']!=ID]==[normalize(c) for c in entries if c['id']!=ID]
+    (out/'robertn_store.png').write_bytes(icon)
+    (out/'catalog.json').write_text(json.dumps(result,indent=2,ensure_ascii=False)+'\n')
+    (out/'qualification.json').write_text(json.dumps({'officialPackageSha256':OLD_SHA,'packageSha256':digest(newbytes),'iconSha256':ICON_SHA,'changedMembers':sorted(allowed),'unchangedMembers':len(before)-len(allowed),'forwardedOriginalComponents':len(entries)-1,'physicalMigrationValidated':False},indent=2)+'\n')
+    print('PASS: exact official release preserved except approved PNG and version metadata.')
+if __name__=='__main__': main()
