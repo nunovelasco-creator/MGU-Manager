@@ -59,8 +59,11 @@ def main():
     assert digest(icon)==ICON_SHA and len(icon)<=128*1024
     assert icon[:8]==b'\x89PNG\r\n\x1a\n' and struct.unpack('>II',icon[16:24])==(352,352) and icon[25]==6
     before=members(oldbytes)
-    allowed={'mgu-app.json','package/package.json','package/npm-shrinkwrap.json','package/rhmiData/application.json',ICON}
-    assert allowed<=set(before)
+    # A source package may omit the lockfile; the on-unit linker generates it.
+    required={'mgu-app.json','package/package.json','package/rhmiData/application.json',ICON}
+    assert required<=set(before),('Required archive members missing',sorted(required-set(before)),sorted(before))
+    allowed=required|({'package/npm-shrinkwrap.json'} & set(before))
+    print('Versioned and icon members:',sorted(allowed))
     assert not any('/node_modules/oap-sdk/' in x for x in before)
     expected=copy.deepcopy(before)
     for name in allowed:
