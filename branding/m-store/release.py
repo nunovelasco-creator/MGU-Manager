@@ -11,7 +11,10 @@ UPSTREAM='robertnisipeanu/mgu-store'
 FORK='nunovelasco-creator/MGU-Manager'
 OLD_SHA='374e05119fb7552f767e9fe96e80163ac5dacfb81a2674ae7a79e348c32526a6'
 ICON_SHA='90580cada999297596b369baecf0478c6c403d97049fe5e80b05dadc234f3024'
-ICON='package/rhmiData/variantGroups/Common/images/store_icon.png'
+OLD_TREE=ID+'@'+OLD
+NEW_TREE=ID+'@'+NEW
+ICON_REL='rhmiData/variantGroups/Common/images/store_icon.png'
+ICON=OLD_TREE+'/'+ICON_REL
 BASE='https://github.com/'+UPSTREAM+'/releases/download/'
 DEST='https://github.com/'+FORK+'/releases/download/'
 def digest(data): return hashlib.sha256(data).hexdigest()
@@ -25,12 +28,17 @@ def members(data):
     return result
 def patch_version(data,name):
     before=json.loads(data)
-    obj=before['application'] if name=='package/rhmiData/application.json' else before
+    obj=before['application'] if name==OLD_TREE+'/rhmiData/application.json' else before
     assert obj.get('version')==OLD and obj.get('name',obj.get('id'))==ID,name
     pattern=rb'("version"\s*:\s*")'+re.escape(OLD.encode())+rb'(")'
     after,n=re.subn(pattern,lambda m:m.group(1)+NEW.encode()+m.group(2),data,count=1)
     assert n==1,name
     obj['version']=NEW
+    if name=='mgu-app.json':
+        assert before['tree']==OLD_TREE
+        before['tree']=NEW_TREE
+        after,n=re.subn(rb'("tree"\s*:\s*")'+re.escape(OLD_TREE.encode())+rb'(")',lambda m:m.group(1)+NEW_TREE.encode()+m.group(2),after,count=1)
+        assert n==1
     assert json.loads(after)==before,name
     return after
 def normalize(entry):
@@ -55,14 +63,14 @@ def main():
     assert official['requires']=={'mgu-deploy':'0.8.38','mgu-updater':'0.8.88','mgu-render':'0.3.1'}
     oldbytes=oldpath.read_bytes()
     assert len(oldbytes)==official['artifact']['size'] and digest(oldbytes)==OLD_SHA
-    icon=(ROOT/'apps/robertn_store'/ICON).read_bytes()
+    icon=(ROOT/'apps/robertn_store/package'/ICON_REL).read_bytes()
     assert digest(icon)==ICON_SHA and len(icon)<=128*1024
     assert icon[:8]==b'\x89PNG\r\n\x1a\n' and struct.unpack('>II',icon[16:24])==(352,352) and icon[25]==6
     before=members(oldbytes)
     # A source package may omit the lockfile; the on-unit linker generates it.
-    required={'mgu-app.json','package/package.json','package/rhmiData/application.json',ICON}
+    required={'mgu-app.json',OLD_TREE+'/package.json',OLD_TREE+'/rhmiData/application.json',ICON}
     assert required<=set(before),('Required archive members missing',sorted(required-set(before)),sorted(before))
-    allowed=required|({'package/npm-shrinkwrap.json'} & set(before))
+    allowed=required|({OLD_TREE+'/npm-shrinkwrap.json'} & set(before))
     print('Versioned and icon members:',sorted(allowed))
     assert not any('/node_modules/oap-sdk/' in x for x in before)
     expected=copy.deepcopy(before)
@@ -74,17 +82,21 @@ def main():
         with gzip.GzipFile(filename='',fileobj=f,mode='wb',mtime=0) as g:
             with tarfile.open(fileobj=g,mode='w',format=tarfile.PAX_FORMAT) as t:
                 for name,(m,data) in expected.items():
+                    m=copy.copy(m)
+                    if name.startswith(OLD_TREE+'/'): m.name=NEW_TREE+name[len(OLD_TREE):]
                     m.size=len(data)
                     t.addfile(m,io.BytesIO(data))
     newbytes=artifact.read_bytes()
-    after=members(newbytes)
+    actual=members(newbytes)
+    assert not any(name.startswith(OLD_TREE+'/') for name in actual)
+    after={(OLD_TREE+name[len(NEW_TREE):] if name.startswith(NEW_TREE+'/') else name): pair for name,pair in actual.items()}
     assert set(before)==set(after)
     assert {k for k in after if after[k][1]!=before[k][1]}==allowed
     for name,(m,data) in after.items():
         assert data==expected[name][1] and m.mode==before[name][0].mode
     # The original source modules, assets, permissions, UUIDs and UI are unchanged.
     stage=out/'source-check'
-    for name,(_,data) in after.items():
+    for name,(_,data) in actual.items():
         p=stage/name;p.parent.mkdir(parents=True,exist_ok=True);p.write_bytes(data)
     result=copy.deepcopy(catalog)
     result['components']=[normalize(c) for c in entries]
