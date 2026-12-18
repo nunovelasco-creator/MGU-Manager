@@ -5,12 +5,12 @@ from urllib.parse import quote, urlsplit
 
 ROOT=pathlib.Path(__file__).resolve().parents[2]
 OLD='0.9.61'
-NEW='0.9.62'
+NEW='0.9.63'
 ID='robertn_store'
 UPSTREAM='robertnisipeanu/mgu-store'
 FORK='nunovelasco-creator/MGU-Manager'
 OLD_SHA='374e05119fb7552f767e9fe96e80163ac5dacfb81a2674ae7a79e348c32526a6'
-ICON_SHA='90580cada999297596b369baecf0478c6c403d97049fe5e80b05dadc234f3024'
+ICON_SHA='df98f7da684ac796bcbfea0f0b7f1a6767e8483d40ca73f730c3ec65c43900bd'
 OLD_TREE=ID+'@'+OLD
 NEW_TREE=ID+'@'+NEW
 ICON_REL='rhmiData/variantGroups/Common/images/store_icon.png'
@@ -65,7 +65,7 @@ def main():
     assert len(oldbytes)==official['artifact']['size'] and digest(oldbytes)==OLD_SHA
     icon=(ROOT/'apps/robertn_store/package'/ICON_REL).read_bytes()
     assert digest(icon)==ICON_SHA and len(icon)<=128*1024
-    assert icon[:8]==b'\x89PNG\r\n\x1a\n' and struct.unpack('>II',icon[16:24])==(352,352) and icon[25]==6
+    assert icon[:8]==b'\x89PNG\r\n\x1a\n' and struct.unpack('>II',icon[16:24])==(140,140) and icon[25]==6
     before=members(oldbytes)
     # A source package may omit the lockfile; the on-unit linker generates it.
     required={'mgu-app.json',OLD_TREE+'/package.json',OLD_TREE+'/rhmiData/application.json',ICON}

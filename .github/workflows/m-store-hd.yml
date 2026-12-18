@@ -44,7 +44,7 @@ jobs:
       - name: Build exact icon-only source upgrade and preserve entire upstream catalog
         run: |
           python branding/m-store/release.py upstream-release/catalog.json 'upstream-release/robertn_store@0.9.61.tgz' hd-release
-          node -e 'const fs=require("fs"), l=require("./tools/oap_link"); const m=l.readManifest("hd-release/source-check"); if(m.id!=="robertn_store"||m.version!=="0.9.62") throw Error("manifest mismatch"); const c=require("./native/mgu-updater/js/catalog").parse(fs.readFileSync("hd-release/catalog.json","utf8")); if(c.components.filter(e=>e.id==="robertn_store").length!==1) throw Error("catalog identity mismatch"); console.log("Validated source manifest and catalog",c.components.length);'
+          node -e 'const fs=require("fs"), l=require("./tools/oap_link"); const m=l.readManifest("hd-release/source-check"); if(m.id!=="robertn_store"||m.version!=="0.9.63") throw Error("manifest mismatch"); const c=require("./native/mgu-updater/js/catalog").parse(fs.readFileSync("hd-release/catalog.json","utf8")); if(c.components.filter(e=>e.id==="robertn_store").length!==1) throw Error("catalog identity mismatch"); console.log("Validated source manifest and catalog",c.components.length);'
       - name: Test original UI and both HMI implementations
         working-directory: apps/robertn_store
         run: |
@@ -61,13 +61,13 @@ jobs:
       - name: Publish immutable Store package then complete built-in catalog
         run: |
           set -euo pipefail
-          tag='robertn_store@0.9.62'
+          tag='robertn_store@0.9.63'
           if ! gh release view "$tag" >/dev/null 2>&1; then
-            gh release create "$tag" 'hd-release/robertn_store@0.9.62.tgz' --target "$GITHUB_SHA" --title 'MGU Store 0.9.62 — M_STORE HD launcher' --notes 'Icon-only adaptation of the official 0.9.61 source package; four version manifests updated. Original services and code preserved. Requires the controlled built-in source migration, not adding this fork as a separate source. Physical MGU migration remains untested.' --latest=false
+            gh release create "$tag" 'hd-release/robertn_store@0.9.63.tgz' --target "$GITHUB_SHA" --title 'MGU Store 0.9.63 — M_STORE native-size launcher' --notes 'Icon-only adaptation of the official 0.9.61 source package; four version manifests updated; 140 × 140 px RGBA native ID7 launcher. Original services and code preserved. Requires the controlled built-in source migration, not adding this fork as a separate source. Physical MGU migration remains untested.' --latest=false
           fi
           mkdir served
-          gh release download "$tag" --pattern 'robertn_store@0.9.62.tgz' --dir served
-          cmp 'hd-release/robertn_store@0.9.62.tgz' 'served/robertn_store@0.9.62.tgz'
+          gh release download "$tag" --pattern 'robertn_store@0.9.63.tgz' --dir served
+          cmp 'hd-release/robertn_store@0.9.63.tgz' 'served/robertn_store@0.9.63.tgz'
           if ! gh release view catalog >/dev/null 2>&1; then
             gh release create catalog hd-release/robertn_store.png hd-release/catalog.json --target "$GITHUB_SHA" --title 'MGU Manager built-in catalog' --notes 'Full upstream catalog, unchanged official tools and apps, custom HD Store only.' --latest=false
           else
