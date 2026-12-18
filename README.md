@@ -1,5 +1,26 @@
 # mgu-store
 
+<!-- M-PROJECT-UPDATE:BEGIN -->
+<img src="apps/robertn_store/package/rhmiData/variantGroups/Common/images/store_icon.png" alt="MGU Manager / M_STORE launcher icon" width="144" />
+
+## Latest project update — 2026-12-18
+
+The M_STORE-branded store launcher was released as 0.9.62 and corrected to native ID7 dimensions in 0.9.63. This project retains the upstream store and deployment functionality; M_STORE is the separate central catalog. Do not remove the original components required by the store.
+
+[Source history](https://github.com/nunovelasco-creator/MGU-Manager/commits/main) · [Releases](https://github.com/nunovelasco-creator/MGU-Manager/releases)
+<!-- M-PROJECT-UPDATE:END -->
+
+
+<!-- M-DISTRIBUTION:BEGIN -->
+## M_STORE distribution
+
+**Status checked on 2026-12-18:** Separate store client, not a component of the central M_STORE catalog. The published client release is [0.9.63](https://github.com/nunovelasco-creator/MGU-Manager/releases/tag/robertn_store%400.9.63), with native-size M_STORE launcher artwork.
+
+[Current catalog](https://github.com/nunovelasco-creator/M_STORE/blob/main/catalog.json) · [Sync status](https://github.com/nunovelasco-creator/M_STORE/blob/main/status.json) · [Integration policy](https://github.com/nunovelasco-creator/M_STORE/blob/main/UPSTREAM_POLICY.md)
+
+The live catalog takes precedence over this dated snapshot.
+<!-- M-DISTRIBUTION:END -->
+
 An app store for BMW iDrive 7 and iDrive 8 head units (MGU). Browse,
 install, update and remove apps on the car's screen, from GitHub
 repositories, web addresses or a USB stick.
