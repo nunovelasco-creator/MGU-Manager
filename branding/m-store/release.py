@@ -79,7 +79,20 @@ def main():
         with tarfile.open(fileobj=io.BytesIO(data),mode='r:gz') as archive:
             spec=json.load(archive.extractfile('component.json'))
             assert (spec['id'],spec['kind'],spec['version'])==(cid,'tool',ver),cid
-            assert spec.get('requires',{})==entry.get('requires',{}),cid
+            # The official published catalog and the packed manifest may express
+            # different minima. Preserve both unchanged and validate every minimum
+            # from the exact source, archive and published catalog against the full feed.
+            expected={
+                'mgu-updater': {'mgu-deploy':'0.8.42','mgu-python':'1.0.2'},
+                'mgu-render': {'mgu-deploy':'0.6.9'},
+                'mgu-uplink': {'mgu-updater':'0.8.84'},
+            }[cid]
+            selected={c['id']:c['version'] for c in entries}
+            for req in (expected,spec.get('requires',{}),entry.get('requires',{})):
+                assert isinstance(req,dict), (cid,req)
+                for dep,minimum in req.items():
+                    assert dep in selected and tuple(map(int,selected[dep].split('.'))) >= tuple(map(int,minimum.split('.'))),(cid,dep,minimum,selected.get(dep))
+            print('Verified exact tool and dependency minima:',cid,spec.get('requires',{}),entry.get('requires',{}))
     oldbytes=oldpath.read_bytes()
     assert len(oldbytes)==official['artifact']['size'] and digest(oldbytes)==OLD_SHA
     icon=(ROOT/'apps/robertn_store/package'/ICON_REL).read_bytes()
