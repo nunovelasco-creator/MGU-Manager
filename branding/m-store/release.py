@@ -4,12 +4,12 @@ import copy, gzip, hashlib, io, json, pathlib, re, struct, sys, tarfile
 from urllib.parse import quote, urlsplit
 
 ROOT=pathlib.Path(__file__).resolve().parents[2]
-OLD='0.9.61'
-NEW='0.9.63'
+OLD='0.9.62'
+NEW='0.9.64'
 ID='robertn_store'
 UPSTREAM='robertnisipeanu/mgu-store'
 FORK='nunovelasco-creator/MGU-Manager'
-OLD_SHA='374e05119fb7552f767e9fe96e80163ac5dacfb81a2674ae7a79e348c32526a6'
+OLD_SHA='ca106cfdaf5be4ab71c462ac7831832c39456ff55b1b1b9bf0995f603e5734af'
 ICON_SHA='df98f7da684ac796bcbfea0f0b7f1a6767e8483d40ca73f730c3ec65c43900bd'
 OLD_TREE=ID+'@'+OLD
 NEW_TREE=ID+'@'+NEW
@@ -17,6 +17,12 @@ ICON_REL='rhmiData/variantGroups/Common/images/store_icon.png'
 ICON=OLD_TREE+'/'+ICON_REL
 BASE='https://github.com/'+UPSTREAM+'/releases/download/'
 DEST='https://github.com/'+FORK+'/releases/download/'
+# Exact official, immutable native tool releases reviewed on 2026-12-18.
+TOOLS = {
+    'mgu-updater': ('0.8.89', '6f0fbe822fa9268aa7659d5ee4d0049b3647705eb69a1c4207b0f2becf94365c', 4386224),
+    'mgu-render': ('0.8.0', '6991e68ade5d35a2b42f0959f766a5d91fe8674e2c8f1ca76918d78a5f3da610', 198945),
+    'mgu-uplink': ('0.7.31', '551149f74f6424534d414d5c831bfd32892616064f651b7ba28e597c0d0a8aa4', 3569660),
+}
 def digest(data): return hashlib.sha256(data).hexdigest()
 def members(data):
     result={}
@@ -61,6 +67,19 @@ def main():
     assert official['version']==OLD and official.get('highest',OLD)==OLD, 'Official version advanced; qualify a fresh fork release first.'
     assert official['artifact']['sha256']==OLD_SHA and official['build']=='unit'
     assert official['requires']=={'mgu-deploy':'0.8.38','mgu-updater':'0.8.88','mgu-render':'0.3.1'}
+    # Reuse the published original tool bytes, not a local rebuild or latest alias.
+    for cid,(ver,sha,size) in TOOLS.items():
+        entry=next(c for c in entries if c['id']==cid)
+        art=entry['artifact']
+        name=cid+'@'+ver+'.tgz'
+        assert (entry['version'],entry['kind'],art['name'],art['sha256'],art['size'])==(ver,'tool',name,sha,size),cid
+        assert art['url'].startswith(BASE) and urlsplit(art['url']).path.replace('%40','@').endswith('/'+name),cid
+        data=(oldpath.parent/name).read_bytes()
+        assert len(data)==size and digest(data)==sha,cid
+        with tarfile.open(fileobj=io.BytesIO(data),mode='r:gz') as archive:
+            spec=json.load(archive.extractfile('component.json'))
+            assert (spec['id'],spec['kind'],spec['version'])==(cid,'tool',ver),cid
+            assert spec.get('requires',{})==entry.get('requires',{}),cid
     oldbytes=oldpath.read_bytes()
     assert len(oldbytes)==official['artifact']['size'] and digest(oldbytes)==OLD_SHA
     icon=(ROOT/'apps/robertn_store/package'/ICON_REL).read_bytes()
@@ -106,6 +125,6 @@ def main():
     assert [c for c in result['components'] if c['id']!=ID]==[normalize(c) for c in entries if c['id']!=ID]
     (out/'robertn_store.png').write_bytes(icon)
     (out/'catalog.json').write_text(json.dumps(result,indent=2,ensure_ascii=False)+'\n')
-    (out/'qualification.json').write_text(json.dumps({'officialPackageSha256':OLD_SHA,'packageSha256':digest(newbytes),'iconSha256':ICON_SHA,'changedMembers':sorted(allowed),'unchangedMembers':len(before)-len(allowed),'forwardedOriginalComponents':len(entries)-1,'physicalMigrationValidated':False},indent=2)+'\n')
+    (out/'qualification.json').write_text(json.dumps({'officialPackageSha256':OLD_SHA,'packageSha256':digest(newbytes),'iconSha256':ICON_SHA,'changedMembers':sorted(allowed),'unchangedMembers':len(before)-len(allowed),'verifiedOriginalTools':{cid:{'version':ver,'sha256':sha,'size':size} for cid,(ver,sha,size) in TOOLS.items()},'forwardedOriginalComponents':len(entries)-1,'physicalMigrationValidated':False},indent=2)+'\n')
     print('PASS: exact official release preserved except approved PNG and version metadata.')
 if __name__=='__main__': main()

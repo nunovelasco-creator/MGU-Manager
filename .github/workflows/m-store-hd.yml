@@ -7,16 +7,15 @@ on:
   schedule:
     - cron: '17 */12 * * *'
 permissions:
-  contents: write
+  contents: read
 concurrency:
   group: m-store-hd
   cancel-in-progress: false
 jobs:
-  qualify-and-publish:
+  qualify:
     runs-on: ubuntu-latest
-    timeout-minutes: 20
+    timeout-minutes: 60
     env:
-      GH_TOKEN: ${{ github.token }}
       GH_REPO: nunovelasco-creator/MGU-Manager
     steps:
       - uses: actions/checkout@v4
@@ -29,11 +28,16 @@ jobs:
         with:
           python-version: '3.12'
       - name: Fetch exact published upstream package and current catalog
+        env:
+          GH_TOKEN: ${{ github.token }}
         run: |
           set -euo pipefail
           mkdir upstream-release
           gh release download catalog --repo robertnisipeanu/mgu-store --pattern catalog.json --dir upstream-release
-          gh release download 'robertn_store@0.9.61' --repo robertnisipeanu/mgu-store --pattern 'robertn_store@0.9.61.tgz' --dir upstream-release
+          gh release download 'robertn_store@0.9.62' --repo robertnisipeanu/mgu-store --pattern 'robertn_store@0.9.62.tgz' --dir upstream-release
+          gh release download 'mgu-updater@0.8.89' --repo robertnisipeanu/mgu-store --pattern 'mgu-updater@0.8.89.tgz' --dir upstream-release
+          gh release download 'mgu-render@0.8.0' --repo robertnisipeanu/mgu-store --pattern 'mgu-render@0.8.0.tgz' --dir upstream-release
+          gh release download 'mgu-uplink@0.7.31' --repo robertnisipeanu/mgu-store --pattern 'mgu-uplink@0.7.31.tgz' --dir upstream-release
           python - <<'PY'
           import hashlib,json,subprocess
           from pathlib import Path
@@ -43,13 +47,38 @@ jobs:
           PY
       - name: Build exact icon-only source upgrade and preserve entire upstream catalog
         run: |
-          python branding/m-store/release.py upstream-release/catalog.json 'upstream-release/robertn_store@0.9.61.tgz' hd-release
-          node -e 'const fs=require("fs"), l=require("./tools/oap_link"); const m=l.readManifest("hd-release/source-check"); if(m.id!=="robertn_store"||m.version!=="0.9.63") throw Error("manifest mismatch"); const c=require("./native/mgu-updater/js/catalog").parse(fs.readFileSync("hd-release/catalog.json","utf8")); if(c.components.filter(e=>e.id==="robertn_store").length!==1) throw Error("catalog identity mismatch"); console.log("Validated source manifest and catalog",c.components.length);'
+          python branding/m-store/release.py upstream-release/catalog.json 'upstream-release/robertn_store@0.9.62.tgz' hd-release
+          node -e 'const fs=require("fs"), l=require("./tools/oap_link"); const m=l.readManifest("hd-release/source-check"); if(m.id!=="robertn_store"||m.version!=="0.9.64") throw Error("manifest mismatch"); const c=require("./native/mgu-updater/js/catalog").parse(fs.readFileSync("hd-release/catalog.json","utf8")); if(c.components.filter(e=>e.id==="robertn_store").length!==1) throw Error("catalog identity mismatch"); console.log("Validated source manifest and catalog",c.components.length);'
+      - name: Checkout exact official source for Store and shared-tool regressions
+        uses: actions/checkout@v4
+        with:
+          repository: robertnisipeanu/mgu-store
+          ref: b744890f90ada37226336b132d726242be85c177
+          path: official-source
+          persist-credentials: false
+      - uses: actions/setup-go@v5
+        with:
+          go-version: '1.27.2'
+          cache: false
       - name: Test original UI and both HMI implementations
-        working-directory: apps/robertn_store
+        working-directory: official-source/apps/robertn_store
         run: |
           unset MGU_SDK_DONOR
           node -e 'require("child_process").execSync(require("./release.json").build,{stdio:"inherit"});'
+      - name: Test exact updater, uplink and renderer source
+        working-directory: official-source
+        run: |
+          set -euo pipefail
+          python3 - <<'PY'
+          import json,pathlib
+          for cid,ver in {'mgu-updater':'0.8.89','mgu-uplink':'0.7.31','mgu-render':'0.8.0'}.items():
+              assert json.loads(pathlib.Path(f'native/{cid}/component.json').read_text())['version']==ver
+          PY
+          sh native/mgu-updater/test/run.sh
+          make -C native/mgu-uplink test
+          make -C native/mgu-render test
+          node apps/robertn_store/tools/test_drag.js
+          make -C native/mgu-render check-target
       - uses: actions/upload-artifact@v4
         with:
           name: hd-migration-qualification
@@ -58,16 +87,46 @@ jobs:
             hd-release/*.png
             hd-release/*.json
           if-no-files-found: error
+  publish:
+    needs: qualify
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    env:
+      GH_REPO: nunovelasco-creator/MGU-Manager
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          name: hd-migration-qualification
+          path: hd-release
+      - name: Validate artifact identity before publication
+        run: |
+          python3 - <<'PY'
+          import json,hashlib,pathlib
+          root=pathlib.Path('hd-release')
+          q=json.loads((root/'qualification.json').read_text())
+          cat=json.loads((root/'catalog.json').read_text())
+          store=next(x for x in cat['components'] if x['id']=='robertn_store')
+          sha=lambda path: hashlib.sha256(path.read_bytes()).hexdigest()
+          assert store['version']=='0.9.64'
+          assert sha(root/'robertn_store@0.9.64.tgz')==q['packageSha256']==store['artifact']['sha256']
+          assert sha(root/'robertn_store.png')==q['iconSha256']==store['iconSha256']
+          for cid,ver in {'mgu-updater':'0.8.89','mgu-uplink':'0.7.31','mgu-render':'0.8.0'}.items():
+              e=next(x for x in cat['components'] if x['id']==cid)
+              assert e['version']==ver and e['artifact']['sha256']==q['verifiedOriginalTools'][cid]['sha256']
+          PY
       - name: Publish immutable Store package then complete built-in catalog
+        env:
+          GH_TOKEN: ${{ github.token }}
         run: |
           set -euo pipefail
-          tag='robertn_store@0.9.63'
+          tag='robertn_store@0.9.64'
           if ! gh release view "$tag" >/dev/null 2>&1; then
-            gh release create "$tag" 'hd-release/robertn_store@0.9.63.tgz' --target "$GITHUB_SHA" --title 'MGU Store 0.9.63 — M_STORE native-size launcher' --notes 'Icon-only adaptation of the official 0.9.61 source package; four version manifests updated; 140 × 140 px RGBA native ID7 launcher. Original services and code preserved. Requires the controlled built-in source migration, not adding this fork as a separate source. Physical MGU migration remains untested.' --latest=false
+            gh release create "$tag" 'hd-release/robertn_store@0.9.64.tgz' --target "$GITHUB_SHA" --title 'MGU Store 0.9.64 — M_STORE native-size launcher' --notes 'Icon-only adaptation of the official 0.9.62 source package; four version manifests updated; 140 × 140 px RGBA native ID7 launcher. Original 0.9.62 code preserved; official updater 0.8.89, renderer 0.8.0 and uplink 0.7.31 forwarded byte-for-byte after qualification. Requires the controlled built-in source migration, not adding this fork as a separate source. Physical MGU migration remains untested.' --latest=false
           fi
           mkdir served
-          gh release download "$tag" --pattern 'robertn_store@0.9.63.tgz' --dir served
-          cmp 'hd-release/robertn_store@0.9.63.tgz' 'served/robertn_store@0.9.63.tgz'
+          gh release download "$tag" --pattern 'robertn_store@0.9.64.tgz' --dir served
+          cmp 'hd-release/robertn_store@0.9.64.tgz' 'served/robertn_store@0.9.64.tgz'
           if ! gh release view catalog >/dev/null 2>&1; then
             gh release create catalog hd-release/robertn_store.png hd-release/catalog.json --target "$GITHUB_SHA" --title 'MGU Manager built-in catalog' --notes 'Full upstream catalog, unchanged official tools and apps, custom HD Store only.' --latest=false
           else
